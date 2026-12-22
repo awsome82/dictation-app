@@ -95,6 +95,22 @@ async function pRecords(body) {
 }
 
 // ---------- 설정 ----------
+function apiKeyRow() {
+  const input = el('input', { type: 'password', placeholder: getApiKey() ? '저장되어 있음 (바꾸려면 새 키 입력)' : 'sk-ant-…', autocomplete: 'off' });
+  const msg = el('div', { class: 'note' }, getApiKey() ? 'Claude 판독 사용 중' : '사용 안 함 (기본 인식기만 사용)');
+  const save = async () => {
+    const key = input.value.trim(); if (!key) return;
+    try { localStorage.setItem(API_KEY_STORE, key); } catch { msg.textContent = '저장하지 못했습니다.'; return; }
+    input.value = ''; input.placeholder = '저장되어 있음'; msg.textContent = '키를 확인하는 중…';
+    try {
+      await claudeRequest([{ type: 'text', text: 'ok를 true로 답하세요.' }], { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false });
+      msg.textContent = '연결되었습니다. Claude 판독을 사용합니다.';
+    } catch (e) { msg.textContent = '연결에 실패했습니다 (' + e.message + '). 키와 인터넷을 확인해 주세요.'; }
+  };
+  const remove = () => { localStorage.removeItem(API_KEY_STORE); input.placeholder = 'sk-ant-…'; msg.textContent = '키를 지웠습니다.'; };
+  return el('div', {}, el('div', { class: 'form-row' }, input, el('button', { onclick: save }, '저장'), el('button', { class: 'small', onclick: remove }, '지우기')), msg);
+}
+
 function pSettings(body) {
   const stepper = (label, key, min, max, unit) => {
     const val = el('b', {}, store.settings[key] + unit);
@@ -132,6 +148,9 @@ function pSettings(body) {
     el('h3', {}, '시험과 보상'),
     stepper('하루에 볼 수 있는 보상 영상', 'dailyVideos', 0, 5, '편'),
     stepper('문제마다 다시 듣기', 'replays', 0, 3, '번'),
+    el('h3', {}, 'AI 채점 (Claude)'),
+    el('p', { class: 'note' }, 'Anthropic API 키를 넣으면 최신 Claude 모델이 글씨를 한 번 더 읽어 더 정확하게 채점합니다. 쓴 글씨 그림이 Anthropic으로 전송되고(30일 보관) 사용한 만큼 요금이 듭니다. 키는 이 기기에만 저장되며 백업 파일에는 들어가지 않습니다.'),
+    apiKeyRow(),
     el('h3', {}, '부모님 번호'),
     el('div', { class: 'form-row' }, el('button', { onclick: () => pinGate(() => parentMenu('settings'), () => parentMenu('settings'), true) }, '번호 바꾸기')),
     el('h3', {}, '백업'),
