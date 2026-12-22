@@ -1,4 +1,5 @@
-// Claude 비전 판독: 답안 글씨를 그림으로 보내 칸마다 글자를 읽는다. (부모님 메뉴에 API 키를 넣었을 때만)
+// 2차 판독: 답안 글씨를 그림으로 보내 칸마다 글자를 읽는다. (부모님 메뉴에 API 키를 넣었을 때만)
+// Google Cloud Vision 키가 있으면 그것을, 없고 Anthropic 키가 있으면 Claude를 쓴다.
 // 정답 문장은 보내지 않는다. 정답을 알면 틀린 맞춤법을 바르게 고쳐 읽기 때문이다.
 const API_KEY_STORE = 'dictation-api-key';      // 백업 파일에 섞이지 않게 store와 따로 저장
 const VISION_MODEL = 'claude-opus-5-6';
@@ -49,6 +50,58 @@ const VISION_PROMPT = `위 그림들은 초등학교 1학년 아이의 받아쓰
 - 삐뚤게 쓴 것은 너그럽게 읽되, 받침이 빠지거나 다르면 보이는 대로 적습니다.
 - 문장 부호(. , ? ! 따옴표)는 칸 안의 위치와 모양으로 구별합니다.
 - 글자로 볼 수 없는 낙서는 char를 빈 문자열로 둡니다.`;
+
+// ---------- Google Cloud Vision ----------
+const GKEY_STORE = 'dictation-google-key';
+const getGoogleKey = () => { try { return localStorage.getItem(GKEY_STORE) || ''; } catch { return ''; } };
+const G = { T: 112, GAP: 48, PAD: 24, COLS: 10 };
+
+async function googleRequest(images) {
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = await fetch('https://vision.googleapis.com/v1/images:annotate?key=' + encodeURIComponent(getGoogleKey()), {
+      method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ requests: images.map(content => ({ image: { content }, features: [{ type: 'DOCUMENT_TEXT_DETECTION' }], imageContext: { languageHints: ['ko-t-i0-handwrit'] } })) })
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return (await r.json()).responses;
+  } finally { clearTimeout(timer); }
+}
+
+// 글씨가 있는 칸만 칸선 없이 이어 그린다. 읽은 글자는 위치로 다시 칸에 맞춘다.
+function googleImage(a, used) {
+  const cv = document.createElement('canvas');
+  cv.width = Math.min(G.COLS, used.length) * G.T + G.PAD * 2; cv.height = Math.ceil(used.length / G.COLS) * (G.T + G.GAP) + G.PAD * 2;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  used.forEach((k, n) => {
+    ctx.save(); ctx.translate(G.PAD + (n % G.COLS) * G.T, G.PAD + Math.floor(n / G.COLS) * (G.T + G.GAP));
+    drawStrokes(ctx, a.cells[k], a.size, G.T / a.size); ctx.restore();
+  });
+  return cv.toDataURL('image/png').split(',')[1];
+}
+
+// 못 읽은 칸은 넣지 않는다(기본 인식기 결과로 채점).
+async function googleRead(answers) {
+  const jobs = answers.map(a => ({ a, used: a.cells.map((s, k) => s.length ? k : -1).filter(k => k >= 0) })).filter(j => j.used.length);
+  const map = new Map();
+  if (!jobs.length) return map;
+  const res = await googleRequest(jobs.map(j => googleImage(j.a, j.used)));
+  res.forEach((r, n) => {
+    if (r.error) return;
+    const { a, used } = jobs[n];
+    for (const p of r.fullTextAnnotation?.pages || []) for (const b of p.blocks) for (const g of b.paragraphs) for (const w of g.words) for (const s of w.symbols) {
+      const v = s.boundingBox.vertices, mid = k => v.reduce((t, q) => t + (q[k] || 0), 0) / v.length;      // 0인 좌표는 응답에서 빠진다
+      const col = Math.floor((mid('x') - G.PAD) / G.T), row = Math.floor((mid('y') - G.PAD) / (G.T + G.GAP));
+      const k = col >= 0 && col < G.COLS ? used[row * G.COLS + col] : undefined;
+      if (k !== undefined) { const key = a.no + ':' + k; map.set(key, (map.get(key) || '') + s.text); }
+    }
+  });
+  return map;
+}
+
+const readerOn = () => !!(getGoogleKey() || getApiKey());
+const readHandwriting = answers => getGoogleKey() ? googleRead(answers) : visionRead(answers);
 
 // 반환: Map('문제번호:칸번호' → 글자). 실패하면 예외.
 async function visionRead(answers) {

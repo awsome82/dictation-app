@@ -231,7 +231,7 @@ async function recognize(strokes, size) {
 // 글자와 띄어쓰기를 따로 채점한다.
 // 1) 빈칸을 뺀 글자끼리 정답과 맞춰 정렬해서 글자를 채점한다(띄어쓰기 때문에 칸이 밀려도 영향 없음).
 // 2) 이웃한 두 글자 사이를 띄웠는지를 정답과 비교해서 띄어쓰기만 따로 판정한다.
-// info[k] = { has: 그 칸에 글씨가 있는지, cands: 획 인식 후보, vision: Claude가 읽은 글자(없으면 undefined) }
+// info[k] = { has: 그 칸에 글씨가 있는지, cands: 획 인식 후보, vision: 2차 판독(Vision/Claude) 글자(없으면 undefined) }
 // 문장 부호는 모양이 비슷한 것끼리 같은 글자로 본다(둥근 따옴표와 곧은 따옴표 등).
 const MARKS = { '‘': "'", '’': "'", '`': "'", '′': "'", '“': '"', '”': '"', '″': '"', '。': '.', '．': '.', '·': '.', '，': ',', '、': ',', '！': '!', '？': '?' };
 const sameMark = s => MARKS[s] || s;
@@ -291,7 +291,7 @@ async function gradeAnswers(answers) {
     }
   };
   let vision = null;
-  const readVision = async () => { if (getApiKey()) try { vision = await visionRead(answers); } catch (e) { console.warn('Claude 판독 실패', e); } };
+  const readVision = async () => { if (readerOn()) try { vision = await readHandwriting(answers); } catch (e) { console.warn('2차 판독 실패', e); } };
   await Promise.all([readVision(), ...Array.from({ length: 6 }, worker)]);
   for (const a of answers) {
     const info = a.cells.map((s, k) => ({ has: s.length > 0, cands: cands.get(a.no + ':' + k) || [], vision: vision && s.length ? vision.get(a.no + ':' + k) : undefined }));
