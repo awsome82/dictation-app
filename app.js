@@ -231,7 +231,7 @@ async function recognize(strokes, size) {
 // 글자와 띄어쓰기를 따로 채점한다.
 // 1) 빈칸을 뺀 글자끼리 정답과 맞춰 정렬해서 글자를 채점한다(띄어쓰기 때문에 칸이 밀려도 영향 없음).
 // 2) 이웃한 두 글자 사이를 띄웠는지를 정답과 비교해서 띄어쓰기만 따로 판정한다.
-// info[k] = { has: 그 칸에 글씨가 있는지, cands: 인식 후보 }
+// info[k] = { has: 그 칸에 글씨가 있는지, cands: 획 인식 후보, vision: 2차 판독(Vision/Claude) 글자(없으면 undefined) }
 // 문장 부호는 모양이 비슷한 것끼리 같은 글자로 본다(둥근 따옴표와 곧은 따옴표 등).
 const MARKS = { '‘': "'", '’': "'", '`': "'", '′': "'", '“': '"', '”': '"', '″': '"', '。': '.', '．': '.', '·': '.', '，': ',', '、': ',', '！': '!', '？': '?' };
 const sameMark = s => MARKS[s] || s;
@@ -239,9 +239,16 @@ function gradeOne(text, info) {
   const tl = []; let sp = false;
   for (const ch of Array.from(text.trim())) { if (ch === ' ') sp = true; else { tl.push({ ch, spaceBefore: sp }); sp = false; } }
   const wl = []; let blanks = 0;
-  info.forEach((c, k) => { if (c.has) { wl.push({ k, cands: c.cands, blanksBefore: blanks }); blanks = 0; } else blanks++; });
+  info.forEach((c, k) => { if (c.has) { wl.push({ k, cands: c.cands, vision: c.vision, blanksBefore: blanks }); blanks = 0; } else blanks++; });
   const n = wl.length, m = tl.length, GAP = 1;
-  const rankOf = (w, t) => w.cands.map(sameMark).indexOf(sameMark(t.ch));
+  // 0 맞음, 1 이상 확인 필요, -1 틀림. Claude 판독이 있으면 그것을 우선하되, 두 인식기가 어긋나면 부모에게 넘긴다.
+  const rankOf = (w, t) => {
+    const cands = w.cands.map(sameMark), want = sameMark(t.ch), r = cands.indexOf(want);
+    if (w.vision === undefined) return r;
+    if (sameMark(w.vision) === want) return !cands.length || r >= 0 ? 0 : 1;      // 고쳐 읽었을 가능성
+    return r === 0 ? 1 : -1;
+  };
+  const readOf = w => w.vision || w.cands[0] || '';
   const sub = (w, t) => { const r = rankOf(w, t); return r === 0 ? 0 : r > 0 ? 0.4 : 1.5; };
   const D = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
   for (let i = 1; i <= n; i++) D[i][0] = i * GAP;
@@ -252,14 +259,14 @@ function gradeOne(text, info) {
   let i = n, j = m;
   while (i > 0 || j > 0) {
     if (i > 0 && j > 0 && D[i][j] === D[i - 1][j - 1] + sub(wl[i - 1], tl[j - 1])) { pairs.push([i - 1, j - 1]); i--; j--; }
-    else if (i > 0 && D[i][j] === D[i - 1][j] + GAP) { cells[wl[i - 1].k] = { target: '', verdict: 'bad', read: wl[i - 1].cands[0] || '' }; i--; }   // 정답에 없는 글자
+    else if (i > 0 && D[i][j] === D[i - 1][j] + GAP) { cells[wl[i - 1].k] = { target: '', verdict: 'bad', read: readOf(wl[i - 1]) }; i--; }   // 정답에 없는 글자
     else { missing.push(tl[j - 1].ch); j--; }                                                                                               // 빠뜨린 글자
   }
   pairs.reverse(); missing.reverse();
   let spaceErr = 0;
   pairs.forEach(([wi, tj], p) => {
     const w = wl[wi], rank = rankOf(w, tl[tj]);
-    const c = cells[w.k] = { target: tl[tj].ch, verdict: rank === 0 ? 'good' : rank > 0 ? 'warn' : 'bad', read: w.cands[0] || '' };
+    const c = cells[w.k] = { target: tl[tj].ch, verdict: rank === 0 ? 'good' : rank > 0 ? 'warn' : 'bad', read: readOf(w) };
     const prev = pairs[p - 1];
     if (prev && prev[0] === wi - 1 && prev[1] === tj - 1) {          // 바로 앞 글자도 짝이 맞을 때만 그 사이를 본다
       const wrote = w.blanksBefore > 0, want = tl[tj].spaceBefore;
@@ -283,9 +290,14 @@ async function gradeAnswers(answers) {
       try { cands.set(job.a.no + ':' + job.k, await recognize(job.s, job.a.size)); } catch { failed.add(job.a); }
     }
   };
-  await Promise.all(Array.from({ length: 6 }, worker));
-  for (const a of answers)
-    a.ai = failed.has(a) ? null : gradeOne(a.text, a.cells.map((s, k) => ({ has: s.length > 0, cands: cands.get(a.no + ':' + k) || [] })));
+  let vision = null;
+  const readVision = async () => { if (readerOn()) try { vision = await readHandwriting(answers); } catch (e) { console.warn('2차 판독 실패', e); } };
+  await Promise.all([readVision(), ...Array.from({ length: 6 }, worker)]);
+  for (const a of answers) {
+    const info = a.cells.map((s, k) => ({ has: s.length > 0, cands: cands.get(a.no + ':' + k) || [], vision: vision && s.length ? vision.get(a.no + ':' + k) : undefined }));
+    const unread = failed.has(a) && info.some(c => c.has && c.vision === undefined);
+    a.ai = unread ? null : gradeOne(a.text, info);
+  }
 }
 
 // 답안 한 줄을 작은 원고지로 그린다. marked이면 AI 판정을 칸 색으로 표시한다.

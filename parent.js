@@ -95,6 +95,25 @@ async function pRecords(body) {
 }
 
 // ---------- 설정 ----------
+function apiKeyRow({ store: slot, get, hint, label, test }) {
+  const input = el('input', { type: 'password', placeholder: get() ? '저장되어 있음 (바꾸려면 새 키 입력)' : hint, autocomplete: 'off' });
+  const msg = el('div', { class: 'note' }, get() ? label + ' 키 저장됨' : label + ' 키 없음');
+  const save = async () => {
+    const key = input.value.trim(); if (!key) return;
+    try { localStorage.setItem(slot, key); } catch { msg.textContent = '저장하지 못했습니다.'; return; }
+    input.value = ''; input.placeholder = '저장되어 있음'; msg.textContent = '키를 확인하는 중…';
+    try { await test(); msg.textContent = '연결되었습니다. ' + label + ' 판독을 쓸 수 있습니다.'; }
+    catch (e) { msg.textContent = '연결에 실패했습니다 (' + e.message + '). 키와 인터넷을 확인해 주세요.'; }
+  };
+  const remove = () => { localStorage.removeItem(slot); input.placeholder = hint; msg.textContent = '키를 지웠습니다.'; };
+  return el('div', {}, el('div', { class: 'form-row' }, input, el('button', { onclick: save }, '저장'), el('button', { class: 'small', onclick: remove }, '지우기')), msg);
+}
+const testGoogle = async () => {
+  const cv = el('canvas', { width: 32, height: 32 });
+  const [r] = await googleRequest([cv.toDataURL('image/png').split(',')[1]]);
+  if (r.error) throw new Error(r.error.message);
+};
+const testClaude = () => claudeRequest([{ type: 'text', text: 'ok를 true로 답하세요.' }], { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false });
 function pSettings(body) {
   const stepper = (label, key, min, max, unit) => {
     const val = el('b', {}, store.settings[key] + unit);
@@ -132,6 +151,10 @@ function pSettings(body) {
     el('h3', {}, '시험과 보상'),
     stepper('하루에 볼 수 있는 보상 영상', 'dailyVideos', 0, 5, '편'),
     stepper('문제마다 다시 듣기', 'replays', 0, 3, '번'),
+    el('h3', {}, 'AI 채점'),
+    el('p', { class: 'note' }, 'API 키를 넣으면 글씨를 한 번 더 읽어 채점합니다. 쓴 글씨 그림이 해당 회사로 전송되고 사용량에 따라 요금이 들 수 있습니다. 키는 이 기기에만 저장되며 백업 파일에는 들어가지 않습니다. 두 키가 모두 있으면 Google을 씁니다.'),
+    apiKeyRow({ store: GKEY_STORE, get: getGoogleKey, hint: 'Google Cloud Vision 키 (AIza…)', label: 'Google Cloud Vision', test: testGoogle }),
+    apiKeyRow({ store: API_KEY_STORE, get: getApiKey, hint: 'Anthropic 키 (sk-ant-…)', label: 'Claude', test: testClaude }),
     el('h3', {}, '부모님 번호'),
     el('div', { class: 'form-row' }, el('button', { onclick: () => pinGate(() => parentMenu('settings'), () => parentMenu('settings'), true) }, '번호 바꾸기')),
     el('h3', {}, '백업'),
