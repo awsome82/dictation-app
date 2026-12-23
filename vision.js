@@ -63,7 +63,10 @@ async function googleRequest(images) {
       method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ requests: images.map(content => ({ image: { content }, features: [{ type: 'DOCUMENT_TEXT_DETECTION' }], imageContext: { languageHints: ['ko-t-i0-handwrit'] } })) })
     });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) {
+      let why = ''; try { why = (await r.json()).error?.message || ''; } catch {}
+      throw new Error('HTTP ' + r.status + (why ? ': ' + why : ''));
+    }
     return (await r.json()).responses;
   } finally { clearTimeout(timer); }
 }

@@ -131,3 +131,6 @@ th { background:#ece6d4; }
   .levels { grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:16px; }
   .levels button { height:150px; } .lv-name { font-size:52px; }
 }
+
+/* API 키 칸: 글자 칸이지만 비밀번호처럼 가린다 */
+.panel input.key { -webkit-text-security:disc; font-family:var(--sys); letter-spacing:1px; }

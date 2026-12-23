@@ -95,11 +95,19 @@ async function pRecords(body) {
 }
 
 // ---------- 설정 ----------
-function apiKeyRow({ store: slot, get, hint, label, test }) {
-  const input = el('input', { type: 'password', placeholder: get() ? '저장되어 있음 (바꾸려면 새 키 입력)' : hint, autocomplete: 'off' });
+// 복사·붙여넣기로 섞여 들어오는 공백, 줄바꿈, 따옴표, 'keyString:' 같은 앞말을 떼고 키 부분만 남긴다.
+function cleanKey(raw, pattern) {
+  const s = String(raw || '').replace(/[\s\u200B-\u200D\uFEFF\u00A0'"‘’“”`]/g, '');
+  const m = s.match(new RegExp(pattern.source.replace(/^\^|\$$/g, '')));
+  return m ? m[0] : s.replace(/^keyString:?/i, '');
+}
+function apiKeyRow({ store: slot, get, hint, label, test, pattern }) {
+  // iPad Safari가 비밀번호 칸에 저장된 암호나 추천 암호를 채우지 않도록 글자 칸에 가림 글꼴을 쓴다.
+  const input = el('input', { type: 'text', class: 'key', placeholder: get() ? '저장되어 있음 (바꾸려면 새 키 입력)' : hint, autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', inputmode: 'text', 'data-1p-ignore': 'true', 'data-lpignore': 'true' });
   const msg = el('div', { class: 'note' }, get() ? label + ' 키 저장됨' : label + ' 키 없음');
   const save = async () => {
-    const key = input.value.trim(); if (!key) return;
+    const key = cleanKey(input.value, pattern); if (!key) return;
+    if (!pattern.test(key)) { msg.textContent = label + ' 키 모양이 아닙니다. ' + hint.replace(/.*\((.*)\).*/, '$1') + '로 시작하는 값만 붙여 넣어 주세요.'; return; }
     try { localStorage.setItem(slot, key); } catch { msg.textContent = '저장하지 못했습니다.'; return; }
     input.value = ''; input.placeholder = '저장되어 있음'; msg.textContent = '키를 확인하는 중…';
     try { await test(); msg.textContent = '연결되었습니다. ' + label + ' 판독을 쓸 수 있습니다.'; }
@@ -153,8 +161,8 @@ function pSettings(body) {
     stepper('문제마다 다시 듣기', 'replays', 0, 3, '번'),
     el('h3', {}, 'AI 채점'),
     el('p', { class: 'note' }, 'API 키를 넣으면 글씨를 한 번 더 읽어 채점합니다. 쓴 글씨 그림이 해당 회사로 전송되고 사용량에 따라 요금이 들 수 있습니다. 키는 이 기기에만 저장되며 백업 파일에는 들어가지 않습니다. 두 키가 모두 있으면 Google을 씁니다.'),
-    apiKeyRow({ store: GKEY_STORE, get: getGoogleKey, hint: 'Google Cloud Vision 키 (AIza…)', label: 'Google Cloud Vision', test: testGoogle }),
-    apiKeyRow({ store: API_KEY_STORE, get: getApiKey, hint: 'Anthropic 키 (sk-ant-…)', label: 'Claude', test: testClaude }),
+    apiKeyRow({ store: GKEY_STORE, get: getGoogleKey, hint: 'Google Cloud Vision 키 (AIza…)', label: 'Google Cloud Vision', test: testGoogle, pattern: /^AIza[0-9A-Za-z_-]{35}$/ }),
+    apiKeyRow({ store: API_KEY_STORE, get: getApiKey, hint: 'Anthropic 키 (sk-ant-…)', label: 'Claude', test: testClaude, pattern: /^sk-ant-[0-9A-Za-z_-]{20,}$/ }),
     el('h3', {}, '부모님 번호'),
     el('div', { class: 'form-row' }, el('button', { onclick: () => pinGate(() => parentMenu('settings'), () => parentMenu('settings'), true) }, '번호 바꾸기')),
     el('h3', {}, '백업'),
